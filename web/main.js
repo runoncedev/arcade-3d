@@ -448,6 +448,7 @@ function entrarJuego() {
   arcade.objetivo = 1;
   renderer.domElement.style.cursor = '';
   controls.enabled = false;
+  mostrarControles(true);
   camaraGuardada = { pos: camera.position.clone(), target: controls.target.clone() };
   // la pantalla está inclinada (arriba más atrás): la cámara se pone de frente a ella
   const caja = new THREE.Box3().setFromObject(pantallaArcade);
@@ -467,6 +468,7 @@ function salirJuego() {
   juego.reiniciar();
   juego.estado = 'titulo';
   juego.bajando = false;
+  mostrarControles(false);
   if (activo) activo.objetivo = 0;
   activo = null;
   volar(camaraGuardada.pos, camaraGuardada.target, () => { controls.enabled = true; });
@@ -480,6 +482,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   presion = null;
   const obj = objetoEn(e.clientX, e.clientY);
   if (!jugando && obj && obj.clave === 'arcade') entrarJuego();
+  else if (jugando && obj && obj.clave === 'arcade' && e.pointerType !== 'mouse') juego.tecla('Enter'); // tocar la pantalla = START
   else if (jugando && (!obj || obj.clave !== 'arcade')) salirJuego();
 });
 
@@ -493,6 +496,39 @@ addEventListener('keydown', e => {
   // mover se repite si se mantiene apretado; girar y soltar, una vez por toque
   if (!e.repeat || ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) juego.tecla(e.code);
 });
+// ---------- controles táctiles: botones en pantalla (solo en celus/tablets) ----------
+const tactil = matchMedia('(pointer: coarse)').matches;
+juego.tactil = tactil;
+const panelControles = document.getElementById('controles'), botonSalir = document.getElementById('salir');
+function mostrarControles(si) {
+  if (!tactil) return;
+  panelControles.classList.toggle('visible', si);
+  botonSalir.classList.toggle('visible', si);
+}
+botonSalir.addEventListener('click', salirJuego);
+for (const boton of panelControles.querySelectorAll('button')) {
+  const code = boton.dataset.tecla;
+  let repetir = null;
+  const soltar = () => {
+    boton.classList.remove('apretado');
+    clearTimeout(repetir); clearInterval(repetir); repetir = null;
+    if (code === 'ArrowDown') juego.bajando = false;
+  };
+  boton.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    try { boton.setPointerCapture(e.pointerId); } catch {}
+    boton.classList.add('apretado');
+    if (juego.estado !== 'jugando') { juego.tecla('Enter'); return; } // cualquier botón arranca la partida
+    if (code === 'ArrowDown') { juego.bajando = true; return; }
+    juego.tecla(code);
+    // mover se repite si se mantiene apretado, como con el teclado
+    if (code === 'ArrowLeft' || code === 'ArrowRight')
+      repetir = setTimeout(() => { repetir = setInterval(() => juego.tecla(code), 75); }, 200);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) boton.addEventListener(ev, soltar);
+  boton.addEventListener('contextmenu', e => e.preventDefault());
+}
+
 addEventListener('keyup', e => { if (e.code === 'ArrowDown' || e.code === 'KeyS') juego.bajando = false; });
 
 // Encuadre inicial: que entre toda la fila según el ancho de la ventana

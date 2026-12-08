@@ -2,12 +2,24 @@
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Game corner — vitrina</title>
   <style>
     html, body { margin: 0; height: 100%; background: #1b1d22; overflow: hidden; font-family: system-ui, sans-serif; }
     canvas { display: block; }
     #cargando { position: fixed; inset: 0; display: grid; place-items: center; color: #ddd; font-size: 15px; }
+    /* controles táctiles del arcade (solo en pantallas táctiles, mientras se juega) */
+    #controles { position: fixed; inset: auto 0 0 0; display: none; justify-content: space-between; align-items: flex-end;
+      padding: 0 16px calc(16px + env(safe-area-inset-bottom)); pointer-events: none; user-select: none; -webkit-user-select: none; }
+    #controles.visible { display: flex; }
+    #controles .grupo { display: flex; gap: 12px; pointer-events: auto; }
+    #controles button, #salir { width: 60px; height: 60px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35);
+      background: rgba(40,20,80,.55); color: #fff; font: 600 26px system-ui, sans-serif; touch-action: none;
+      -webkit-tap-highlight-color: transparent; backdrop-filter: blur(4px); }
+    #controles button:active, #controles button.apretado { background: rgba(255,225,77,.55); color: #2a0f55; }
+    #controles button.soltar { background: rgba(255,107,129,.55); }
+    #salir { position: fixed; top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 48px; height: 48px; font-size: 22px; display: none; }
+    #salir.visible { display: block; }
   </style>
   <script type="importmap">
     { "imports": {
@@ -18,6 +30,18 @@
 </head>
 <body>
   <div id="cargando">Cargando modelos…</div>
+  <div id="controles">
+    <div class="grupo">
+      <button data-tecla="ArrowLeft" aria-label="mover a la izquierda">◀</button>
+      <button data-tecla="ArrowDown" aria-label="bajar rápido">▼</button>
+      <button data-tecla="ArrowRight" aria-label="mover a la derecha">▶</button>
+    </div>
+    <div class="grupo">
+      <button data-tecla="ArrowUp" aria-label="girar">↻</button>
+      <button data-tecla="Space" class="soltar" aria-label="soltar">⤓</button>
+    </div>
+  </div>
+  <button id="salir" aria-label="salir del juego">✕</button>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

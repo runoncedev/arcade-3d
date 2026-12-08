@@ -330,12 +330,12 @@ export class JellyPop {
         this.texto('JELLY', bx + bw / 2, by + bh * 0.46, 56, '#ffe14d', '#4b1a8c');
         this.texto('POP!', bx + bw / 2, by + bh * 0.56, 56, '#ff8fc8', '#4b1a8c');
         if (parpadea) this.texto('PRESS START', bx + bw / 2, by + bh * 0.72, 36, '#ffffff', '#4b1a8c');
-        this.texto('ENTER', bx + bw / 2, by + bh * 0.8, 24, '#c9b8ff', '#2a0f55');
+        this.texto(this.tactil ? 'TOCÁ LA PANTALLA' : 'ENTER', bx + bw / 2, by + bh * 0.8, 24, '#c9b8ff', '#2a0f55');
       } else {
         this.texto('GAME', bx + bw / 2, by + bh * 0.4, 60, '#ff6b81', '#3a0f2a');
         this.texto('OVER', bx + bw / 2, by + bh * 0.5, 60, '#ff6b81', '#3a0f2a');
         this.texto(`${this.puntos}`, bx + bw / 2, by + bh * 0.6, 40, '#ffffff', '#3a0f2a');
-        if (parpadea) this.texto('ENTER: OTRA', bx + bw / 2, by + bh * 0.74, 30, '#ffffff', '#3a0f2a');
+        if (parpadea) this.texto(this.tactil ? 'TOCÁ: OTRA' : 'ENTER: OTRA', bx + bw / 2, by + bh * 0.74, 30, '#ffffff', '#3a0f2a');
       }
     }
   }
@@ -354,7 +354,9 @@ export class JellyPop {
     this.texto(`MAX CHAIN ${this.maxCadena}`, ix, 410, 22, '#ff9fd0', '#2a0f55');
 
     this.caja(ix - 140, 460, 280, 270);
-    const ayuda = [['← →', 'mover'], ['↑  X', 'girar'], ['Z', 'girar al revés'], ['↓', 'bajar rápido'], ['ESPACIO', 'soltar'], ['ESC', 'salir']];
+    const ayuda = this.tactil
+      ? [['◀ ▶', 'mover'], ['↻', 'girar'], ['▼', 'bajar rápido'], ['⤓', 'soltar'], ['✕', 'salir']]
+      : [['← →', 'mover'], ['↑  X', 'girar'], ['Z', 'girar al revés'], ['↓', 'bajar rápido'], ['ESPACIO', 'soltar'], ['ESC', 'salir']];
     g.font = fuente(21);
     g.textBaseline = 'middle';
     ayuda.forEach(([k, d], i) => {
