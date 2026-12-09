@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { JellyPop } from './jelly.js';
 
 // ---------- escena básica ----------
+const TACTIL = matchMedia('(pointer: coarse)').matches; // celu o tablet: sin hover, se toca
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); // en Retina, 2× cuesta casi el doble y casi no se nota
 renderer.setSize(innerWidth, innerHeight);
@@ -52,6 +53,7 @@ function caja(w, h, d, color, x, y, z, extra = {}) {
   return m;
 }
 
+let lamparaTubo = null; // el tubo fluorescente del techo (para el parpadeo)
 function armarSala() {
   // Piso de baldosas (48 mm por baldosa, la textura trae 2×2)
   const texPiso = textura('./texturas/baldosa.png');
@@ -108,6 +110,7 @@ function armarSala() {
   scene.add(techo);
   const tuboLuz = caja(mm(300), mm(6), mm(14), 0xffffff, CENTRO_X, SALA.alto - mm(3), TUBO_Z, { emissive: 0xf2f6ff, emissiveIntensity: 2.5 });
   tuboLuz.castShadow = false; // es la lámpara: no tiene que hacer sombra en la pared
+  lamparaTubo = tuboLuz;
 
   // Enchufes en la pared baja (X −330 y 400)
   for (const ex of [-330, 400]) {
@@ -129,7 +132,7 @@ scene.add(new THREE.HemisphereLight(0x8090b0, 0x2a2622, 0.7)); // rebote general
 const tubo = new THREE.PointLight(0xf2f6ff, 0.45, 0, 2); // blanco frío de fluorescente
 tubo.position.set(CENTRO_X, SALA.alto - mm(14), TUBO_Z);
 tubo.castShadow = true;
-tubo.shadow.mapSize.set(2048, 2048);
+tubo.shadow.mapSize.set(TACTIL ? 1024 : 2048, TACTIL ? 1024 : 2048); // en el celu, sombras más livianas
 tubo.shadow.bias = -0.002;
 tubo.shadow.radius = 4;
 Object.assign(tubo.shadow.camera, { near: 0.005, far: 2 });
@@ -230,13 +233,16 @@ const EFECTOS = {
     const botones = [...buscarPrefijo(root, 'Botones'), ...buscarPrefijo(root, 'Start')];
     const colores = botones.map(b => b.material.color.clone());
     pantallaArcade = pantalla;
-    return (t, tiempo) => {
-      const parpadeo = t > 0.95 ? 0.92 + 0.08 * Math.sin(tiempo * 30) : 1;
+    let k = 0; // el hover "visible": se apaga suave mientras se juega (con la cámara encima no hay efectos de hover)
+    return (t, tiempo, dt = 0) => {
+      k += ((jugando ? 0 : t) - k) * (dt ? Math.min(1, dt * 7) : 1);
+      if (Math.abs(k - (jugando ? 0 : t)) < 0.002) k = jugando ? 0 : t;
+      const parpadeo = k > 0.95 ? 0.92 + 0.08 * Math.sin(tiempo * 30) : 1;
       pantalla.material.emissiveMap = jugando ? texJuego : texPantalla;
       pantalla.material.emissiveIntensity = jugando ? 1.15 : 1.3 * t * parpadeo;
-      pop.material.emissiveIntensity = 0.15 + 0.9 * t;
-      botones.forEach((b, i) => { b.material.emissive.copy(colores[i]); b.material.emissiveIntensity = t * (0.5 + 0.5 * Math.sin(tiempo * 6 + i)); });
-      acercarBanquito(t);
+      pop.material.emissiveIntensity = 0.15 + 0.9 * k;
+      botones.forEach((b, i) => { b.material.emissive.copy(colores[i]); b.material.emissiveIntensity = k * (0.5 + 0.5 * Math.sin(tiempo * 6 + i)); });
+      acercarBanquito(k);
     };
   },
   vending(root) {
@@ -331,7 +337,14 @@ const objetos = [];
 const piezas = [];
 
 async function cargar() {
-  const gltfs = await Promise.all(OBJETOS.map(([k]) => loader.loadAsync(`./modelos/${k}.glb`)));
+  // progreso de descarga (con datos móviles los ~3 MB tardan): suma lo bajado de todos los GLB
+  const bajado = OBJETOS.map(() => [0, 0]), aviso = document.getElementById('cargando');
+  const progreso = (i, e) => {
+    bajado[i] = [e.loaded, e.total || 0];
+    const total = bajado.reduce((a, b) => a + b[1], 0);
+    if (bajado.every(b => b[1])) aviso.textContent = `Cargando modelos… ${Math.floor(100 * bajado.reduce((a, b) => a + b[0], 0) / total)}%`;
+  };
+  const gltfs = await Promise.all(OBJETOS.map(([k], i) => loader.loadAsync(`./modelos/${k}.glb`, e => progreso(i, e))));
   gltfs.forEach((gltf, i) => {
     const [clave, nombre, [dx, dy, dz]] = OBJETOS[i];
     const modelo = gltf.scene;
@@ -348,7 +361,7 @@ async function cargar() {
       o.material = o.material.clone(); // cada pieza con su material, para iluminarlas por separado
       o.castShadow = o.receiveShadow = true;
       o.userData.objeto = obj;
-      if (clave !== 'banquito') piezas.push(o); // el banquito no se puede señalar: el mouse lo atraviesa
+      if (clave !== 'banquito' && clave !== 'mesa') piezas.push(o); // banquito y mesa no se pueden señalar: el mouse los atraviesa
     });
     scene.add(grupo);
     if (clave === 'gacha') { dividirGacha(modelo, obj); return; }
@@ -366,6 +379,9 @@ async function cargar() {
   renderer.shadowMap.needsUpdate = true;
   pedirRender();
   anchoFila = ANCHO_SALA;
+  const xs = objetos.map(o => o.grupo.position.x);
+  limitesX = [Math.min(...xs), Math.max(...xs)];
+  xInicio = objetos.find(o => o.clave === 'arcade').grupo.position.x;
   encuadrar();
   document.getElementById('cargando').remove();
 }
@@ -422,8 +438,16 @@ function elegir(clientX, clientY) {
     renderer.domElement.style.cursor = activo ? 'pointer' : '';
   }
 }
-renderer.domElement.addEventListener('pointermove', e => elegir(e.clientX, e.clientY));
-renderer.domElement.addEventListener('pointerleave', () => { if (jugando) return; if (activo) activo.objetivo = 0; activo = null; });
+// el hover es solo con mouse; en pantallas táctiles se prende y apaga tocando (ver pointerup)
+renderer.domElement.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') elegir(e.clientX, e.clientY); });
+renderer.domElement.addEventListener('pointerleave', e => { if (jugando || e.pointerType !== 'mouse') return; if (activo) activo.objetivo = 0; activo = null; });
+
+// toque (sin arrastrar) en un objeto: lo prende; otro toque en el mismo, o afuera, lo apaga
+function tocar(obj) {
+  if (activo) activo.objetivo = 0;
+  activo = obj && obj !== activo ? obj : null;
+  if (activo) activo.objetivo = 1;
+}
 
 // ---------- jugar al arcade ----------
 // Click en el arcade: la cámara va a la pantalla y se juega JELLY POP! con el teclado. Esc (o click afuera) sale.
@@ -435,10 +459,11 @@ texJuego.colorSpace = THREE.SRGBColorSpace;
 texJuego.anisotropy = 8;
 let jugando = false, vuelo = null, camaraGuardada = null, pantallaArcade = null;
 
-function volar(pos, target, alTerminar) {
-  vuelo = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: target, k: 0, alTerminar };
+function volar(pos, target, alTerminar, dur = 0.9) {
+  vuelo = { p0: camera.position.clone(), t0: controls.target.clone(), p1: pos, t1: target, k: 0, alTerminar, dur };
 }
 
+const ZOOM_JUEGO = { margen: 1.04, desdeArriba: 0.15 }; // aire alrededor del encuadre; cuánto más desde arriba que de frente
 function entrarJuego() {
   if (jugando || vuelo || !pantallaArcade) return;
   jugando = true;
@@ -449,14 +474,28 @@ function entrarJuego() {
   renderer.domElement.style.cursor = '';
   controls.enabled = false;
   mostrarControles(true);
+  pistaPendiente = false; pista.classList.remove('visible');
   camaraGuardada = { pos: camera.position.clone(), target: controls.target.clone() };
-  // la pantalla está inclinada (arriba más atrás): la cámara se pone de frente a ella
+  // Encuadre: la pantalla entera y, abajo, el tablero con los botones y las palancas.
+  // La pantalla está inclinada (arriba más atrás): la cámara la mira casi de frente, un poco desde arriba.
   const caja = new THREE.Box3().setFromObject(pantallaArcade);
-  const c = caja.getCenter(new THREE.Vector3()), tam = caja.getSize(new THREE.Vector3());
+  const tam = caja.getSize(new THREE.Vector3());
+  arcade.grupo.traverse(o => { if (o.isMesh && /^(Botones|Palanca|Bola|Start)/.test(o.name)) caja.expandByObject(o); });
   const normal = new THREE.Vector3(0, tam.z, tam.y).normalize();
-  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const dist = Math.max(Math.hypot(tam.y, tam.z) / 2 / tanV, tam.x / 2 / (tanV * camera.aspect)) * 1.12;
-  volar(c.clone().addScaledVector(normal, dist), c);
+  const dir = normal.clone().add(new THREE.Vector3(0, ZOOM_JUEGO.desdeArriba, 0)).normalize();
+  const mira = caja.getCenter(new THREE.Vector3());
+  // distancia justa para que entren las 8 esquinas de la caja
+  const arriba = new THREE.Vector3(0, 1, 0).sub(dir.clone().multiplyScalar(dir.y)).normalize();
+  const derecha = new THREE.Vector3().crossVectors(arriba, dir);
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tanH = tanV * camera.aspect;
+  let dist = 0;
+  for (let k = 0; k < 8; k++) {
+    const p = new THREE.Vector3(k & 1 ? caja.max.x : caja.min.x, k & 2 ? caja.max.y : caja.min.y, k & 4 ? caja.max.z : caja.min.z).sub(mira);
+    const prof = p.dot(dir);
+    dist = Math.max(dist, prof + Math.abs(p.dot(arriba)) / tanV, prof + Math.abs(p.dot(derecha)) / tanH);
+  }
+  dist *= ZOOM_JUEGO.margen;
+  volar(mira.clone().addScaledVector(dir, dist), mira);
 }
 
 function salirJuego() {
@@ -482,6 +521,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   presion = null;
   const obj = objetoEn(e.clientX, e.clientY);
   if (!jugando && obj && obj.clave === 'arcade') entrarJuego();
+  else if (!jugando && !vuelo && e.pointerType !== 'mouse') tocar(obj);
   else if (jugando && obj && obj.clave === 'arcade' && e.pointerType !== 'mouse') juego.tecla('Enter'); // tocar la pantalla = START
   else if (jugando && (!obj || obj.clave !== 'arcade')) salirJuego();
 });
@@ -497,7 +537,7 @@ addEventListener('keydown', e => {
   if (!e.repeat || ['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(e.code)) juego.tecla(e.code);
 });
 // ---------- controles táctiles: botones en pantalla (solo en celus/tablets) ----------
-const tactil = matchMedia('(pointer: coarse)').matches;
+const tactil = TACTIL;
 juego.tactil = tactil;
 const panelControles = document.getElementById('controles'), botonSalir = document.getElementById('salir');
 function mostrarControles(si) {
@@ -531,23 +571,120 @@ for (const boton of panelControles.querySelectorAll('button')) {
 
 addEventListener('keyup', e => { if (e.code === 'ArrowDown' || e.code === 'KeyS') juego.bajando = false; });
 
-// Encuadre inicial: que entre toda la fila según el ancho de la ventana
-let anchoFila = 0;
+// Encuadre inicial.
+// Pantalla apaisada: entra toda la fila según el ancho de la ventana.
+// Pantalla vertical (celu): toda la fila quedaría chiquita, así que se encuadran ~2 objetos de alto
+// completo arrancando por el arcade, y deslizando de costado la cámara recorre la fila ("carrusel").
+let anchoFila = 0, carrusel = false, limitesX = [CENTRO_X, CENTRO_X], limitesCarrusel = limitesX, xInicio = CENTRO_X;
+const ALTO_VISTA = 0.42, ANCHO_VISTA = 0.26; // lo mínimo que se ve en modo carrusel (m)
+const pista = document.getElementById('pista');
+let camaraInicioX = CENTRO_X;
+let pistaPendiente = false;
+
 function encuadrar() {
-  const tanH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
-  const dist = Math.max((anchoFila / 2) * 1.05 / tanH, 0.7);
-  camera.position.set(CENTRO_X + 0.12, 0.3, dist);
-  controls.target.set(CENTRO_X, 0.2, 0);
-  controls.maxDistance = dist * 1.6;
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tanH = tanV * camera.aspect;
+  const distFila = Math.max((anchoFila / 2) * 1.05 / tanH, 0.7);
+  const distTramo = Math.max(ALTO_VISTA / 2 / tanV, ANCHO_VISTA / 2 / tanH);
+  carrusel = camera.aspect < 1 && distTramo < distFila;
+  const dist = carrusel ? distTramo : distFila;
+  // en carrusel el recorrido termina donde el borde de la imagen llega a la pared lateral
+  const medio = dist * tanH;
+  limitesCarrusel = [SALA.x0 + medio, Math.max(SALA.x0 + medio, SALA.x1 - medio)];
+  const x = carrusel ? THREE.MathUtils.clamp(xInicio, ...limitesCarrusel) : CENTRO_X;
+  camera.position.set(x + (carrusel ? 0.06 : 0.12), 0.3, dist);
+  controls.target.set(x, 0.2, 0);
+  // Cámara acotada para no romper el efecto de vitrina: no se aleja más que el encuadre inicial,
+  // se acerca hasta ~1/3, y gira poco alrededor de la vista de frente (ni por detrás de la pared ni desde arriba).
+  controls.maxDistance = dist * 1.02;
+  controls.minDistance = dist * (carrusel ? 0.55 : 0.35);
+  const frente = Math.atan2(camera.position.x - x, camera.position.z); // la vista inicial está un poco ladeada
+  controls.minAzimuthAngle = frente - 0.3;
+  controls.maxAzimuthAngle = frente + 0.3;
+  controls.minPolarAngle = Math.PI * 0.38;
+  controls.maxPolarAngle = Math.PI * 0.49;
+  // carrusel: un dedo (o el botón izquierdo) desliza; dos dedos hacen zoom y giran
+  controls.touches.ONE = carrusel ? THREE.TOUCH.PAN : THREE.TOUCH.ROTATE;
+  controls.touches.TWO = carrusel ? THREE.TOUCH.DOLLY_ROTATE : THREE.TOUCH.DOLLY_PAN;
+  controls.mouseButtons.LEFT = carrusel ? THREE.MOUSE.PAN : THREE.MOUSE.ROTATE;
+  controls.mouseButtons.RIGHT = carrusel ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+  controls.update();
+  camaraInicioX = x;
+  calcularParadas();
+  pistaPendiente = carrusel;
+  pista.classList.toggle('visible', carrusel);
+}
+
+// El punto al que mira la cámara no sale de la sala; en carrusel solo se mueve a lo largo de la fila.
+const _corr = new THREE.Vector3();
+function limitarCamara() {
+  if (!anchoFila || vuelo || jugando) return;
+  const t = controls.target;
+  _corr.set(
+    THREE.MathUtils.clamp(t.x, ...(carrusel ? limitesCarrusel : limitesX)),
+    carrusel ? 0.2 : THREE.MathUtils.clamp(t.y, 0.1, 0.32), // a la altura de los objetos
+    0,                                                      // siempre mirando la fila, sin meterse ni salirse
+  ).sub(t);
+  if (_corr.lengthSq() === 0) return;
+  t.add(_corr);
+  camera.position.add(_corr);
+}
+controls.addEventListener('change', () => {
+  limitarCamara();
+  // la pista se va apenas se recorre la fila
+  if (pistaPendiente && Math.abs(controls.target.x - camaraInicioX) > 0.05) { pistaPendiente = false; pista.classList.remove('visible'); }
+});
+
+// ---------- paradas del carrusel ----------
+// Al soltar, la cámara se acomoda en una "parada" (un objeto o un grupo de objetos juntos): nunca queda
+// a mitad de camino. Si deslizaste lo suficiente, pasa a la siguiente en esa dirección.
+let paradas = [], xAlEmpezar = 0;
+function calcularParadas() {
+  const xs = [...new Set(objetos.filter(o => o.clave !== 'banquito').map(o => o.grupo.position.x))].sort((a, b) => a - b);
+  const grupos = [];
+  for (const x of xs) {
+    const g = grupos[grupos.length - 1];
+    if (g && x - g[g.length - 1] < 0.06) g.push(x); else grupos.push([x]); // objetos pegados: una sola parada
+  }
+  paradas = [];
+  for (const g of grupos) {
+    const x = THREE.MathUtils.clamp(g.reduce((a, b) => a + b) / g.length, ...limitesCarrusel);
+    if (!paradas.length || x - paradas[paradas.length - 1] > 0.03) paradas.push(x);
+  }
+}
+function paradaMasCercana(x) {
+  return paradas.reduce((mejor, p, i) => Math.abs(p - x) < Math.abs(paradas[mejor] - x) ? i : mejor, 0);
+}
+controls.addEventListener('start', () => { xAlEmpezar = controls.target.x; });
+controls.addEventListener('end', () => {
+  if (!carrusel || jugando || vuelo || !paradas.length) return;
+  const x = controls.target.x, desde = paradaMasCercana(xAlEmpezar);
+  let i = paradaMasCercana(x);
+  const delta = x - xAlEmpezar;
+  if (i === desde && Math.abs(delta) > 0.025) i = THREE.MathUtils.clamp(desde + Math.sign(delta), 0, paradas.length - 1);
+  const corr = new THREE.Vector3(paradas[i] - x, 0.2 - controls.target.y, -controls.target.z);
+  if (corr.lengthSq() < 1e-6) return; // ya está en la parada (p. ej. fue un toque): no frenar el click
+  volar(camera.position.clone().add(corr), controls.target.clone().add(corr), cortarInercia, 0.35);
+});
+// el damping de OrbitControls guarda el resto del deslizamiento: se descarta para que no empuje después del ajuste
+function cortarInercia() {
+  const p = camera.position.clone(), t = controls.target.clone();
+  controls.enableDamping = false;
+  controls.update();
+  controls.enableDamping = true;
+  camera.position.copy(p); controls.target.copy(t);
   controls.update();
 }
 
+let anchoAnterior = innerWidth;
 addEventListener('resize', () => {
   pedirRender();
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
-  if (anchoFila && !jugando && !vuelo) encuadrar();
+  // en el celu la barra del navegador aparece y desaparece cambiando solo el alto: no reencuadrar por eso
+  const cambioAncho = innerWidth !== anchoAnterior;
+  anchoAnterior = innerWidth;
+  if (anchoFila && !jugando && !vuelo && cambioAncho) encuadrar();
 });
 
 // ---------- loop ----------
@@ -558,9 +695,34 @@ var pendiente = true; // var: textura() puede llamar a pedirRender antes de esta
 function pedirRender() { pendiente = true; }
 controls.addEventListener('change', pedirRender);
 
+// ---------- parpadeo del fluorescente ----------
+// Cada tanto (6–16 s) el tubo titila un instante, como uno viejo. Es sutil: baja como mucho a ~65 %.
+// Solo cambia la intensidad de la luz (las sombras no se recalculan) y solo se dibuja mientras dura.
+const PARPADEOS = [
+  [[0, 0.7], [0.05, 1], [0.11, 0.8], [0.17, 1]],
+  [[0, 0.85], [0.04, 0.6], [0.09, 0.95], [0.15, 0.7], [0.22, 0.9], [0.32, 1]],
+  [[0, 0.65], [0.08, 1], [0.12, 0.75], [0.2, 0.95], [0.26, 1]],
+];
+const TUBO_BASE = { luz: tubo.intensity, brillo: 2.5 };
+let proximoParpadeo = 8, parpadeo = null;
+
+function parpadearTubo(tiempo) {
+  if (!parpadeo && tiempo >= proximoParpadeo) {
+    parpadeo = { paso: PARPADEOS[Math.floor(Math.random() * PARPADEOS.length)], t0: tiempo };
+  }
+  if (!parpadeo) return false;
+  const dur = parpadeo.paso[parpadeo.paso.length - 1][0] + 0.06, t = tiempo - parpadeo.t0;
+  let m = 1;
+  if (t < dur) for (const [desde, valor] of parpadeo.paso) if (t >= desde) m = valor;
+  tubo.intensity = TUBO_BASE.luz * m;
+  if (lamparaTubo) lamparaTubo.material.emissiveIntensity = TUBO_BASE.brillo * m;
+  if (t >= dur) { parpadeo = null; proximoParpadeo = tiempo + 6 + Math.random() * 10; }
+  return true;
+}
+
 renderer.setAnimationLoop(() => {
   const dt = Math.min(reloj.getDelta(), 0.05), tiempo = reloj.elapsedTime;
-  let seMueve = false, transicion = false;
+  let seMueve = parpadearTubo(tiempo), transicion = false;
   for (const o of objetos) {
     if (o.t === o.objetivo && o.objetivo === 0) continue; // apagado y quieto: nada que hacer
     if (o.t !== o.objetivo) transicion = true;
@@ -576,7 +738,7 @@ renderer.setAnimationLoop(() => {
     seMueve = true;
   }
   if (vuelo) {
-    vuelo.k = Math.min(1, vuelo.k + dt / 0.9);
+    vuelo.k = Math.min(1, vuelo.k + dt / vuelo.dur);
     const e = vuelo.k < 0.5 ? 4 * vuelo.k ** 3 : 1 - (-2 * vuelo.k + 2) ** 3 / 2;
     camera.position.lerpVectors(vuelo.p0, vuelo.p1, e);
     controls.target.lerpVectors(vuelo.t0, vuelo.t1, e);
@@ -599,4 +761,4 @@ cargar().catch(err => {
 });
 
 // Para probar desde la consola: vitrina.encender('arcade')
-window.vitrina = { objetos, jugar: entrarJuego, salir: salirJuego, juego, encender: clave => objetos.forEach(o => { o.objetivo = o.clave === clave ? 1 : 0; }) };
+window.vitrina = { objetos, controls, camera, tubo, jugar: entrarJuego, salir: salirJuego, juego, encender: clave => objetos.forEach(o => { o.objetivo = o.clave === clave ? 1 : 0; }) };
