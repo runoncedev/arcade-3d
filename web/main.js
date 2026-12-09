@@ -59,10 +59,14 @@ function armarSala() {
   const texPiso = textura('./texturas/baldosa.png');
   texPiso.wrapS = texPiso.wrapT = THREE.RepeatWrapping;
   const fondoPiso = SALA.fondo - SALA.paredZ;
-  texPiso.repeat.set(ANCHO_SALA / mm(96), fondoPiso / mm(96));
-  const piso = new THREE.Mesh(new THREE.PlaneGeometry(ANCHO_SALA, fondoPiso), new THREE.MeshStandardMaterial({ map: texPiso, roughness: 0.55 }));
+  // El piso sigue más allá del frente de la sala (y de los costados) para que, al mover la cámara,
+  // no se vea dónde termina. Las baldosas conservan su tamaño.
+  const PISO_EXTRA_FRENTE = 2.6, PISO_EXTRA_LADO = 1.2; // m
+  const anchoPiso = ANCHO_SALA + 2 * PISO_EXTRA_LADO, largoPiso = fondoPiso + PISO_EXTRA_FRENTE;
+  texPiso.repeat.set(anchoPiso / mm(96), largoPiso / mm(96));
+  const piso = new THREE.Mesh(new THREE.PlaneGeometry(anchoPiso, largoPiso), new THREE.MeshStandardMaterial({ map: texPiso, roughness: 0.55 }));
   piso.rotation.x = -Math.PI / 2;
-  piso.position.set(CENTRO_X, 0, (SALA.paredZ + SALA.fondo) / 2);
+  piso.position.set(CENTRO_X, 0, SALA.paredZ + largoPiso / 2);
   piso.receiveShadow = true;
   scene.add(piso);
 
